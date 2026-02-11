@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Scanner</title>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+<style>
+body{margin:0;font-family:Segoe UI;background:#050814;color:#fff}
+.panel{max-width:750px;margin:20px auto;padding:20px;border-radius:16px;
+background:rgba(0,0,40,.75);box-shadow:0 0 25px #0ff3}
+button{width:100%;padding:14px;margin:6px 0;border:0;border-radius:12px;
+background:linear-gradient(90deg,#00eaff,#7c4dff);color:#fff;font-size:15px}
+.row{display:flex;gap:8px;margin:8px 0}
+.row input{flex:1;padding:10px;border-radius:8px;border:1px solid #0ff3;
+background:#020617;color:#fff}
+.qty{max-width:70px;text-align:center}
+.price{max-width:120px;text-align:right}
+.total{text-align:right;font-size:22px;margin-top:10px}
+</style>
+</head>
+
+<body>
+<div class="panel">
+
+<button onclick="fileInput.click()">Escanear ticket</button>
+<input type="file" id="fileInput" hidden accept="image/*" onchange="scanTicket(event)">
+
+<button onclick="guardarJSON()">Guardar</button>
+<button onclick="descargarJSON()">Descargar JSON</button>
+<button onclick="compartirJSON()">Compartir archivo</button>
+
+<div id="table"></div>
+<div class="total">TOTAL $ <span id="total">0.00</span></div>
+
+</div>
+
+<script>
+let data=[];
+
+/* construir JSON en formato compatible */
+function construirJSON(){
+const today=new Date().toISOString().slice(0,10);
+
+const rows=data.map(i=>({
+account:i.name.trim(),
+value:(i.qty*i.price).toFixed(2),
+notes:""
+}));
+
+const inner={rows};
+
+return JSON.stringify({
+[`daily-data-${today}`]: JSON.stringify(inner)
+},null,2);
+}
+
+/* guardar en memoria */
+function guardarJSON(){
+if(!data.length) return alert("Sin datos");
+localStorage.setItem("ticketJSON", construirJSON());
+alert("Guardado");
+}
+
+/* descarga estándar */
+function descargarJSON(){
+
+const json=localStorage.getItem("ticketJSON");
+if(!json) return alert("No hay archivo guardado");
+
+const blob=new Blob([json],{type:"application/json"});
+const url=URL.createObjectURL(blob);
+
+const a=document.createElement("a");
+a.href=url;
+a.download="ticket.json";
+document.body.appendChild(a);
+a.click();
+a.remove();
+URL.revokeObjectURL(url);
+}
+
+/* compartir archivo (funciona mejor en APK) */
+async function compartirJSON(){
+
+const json=localStorage.getItem("ticketJSON");
+if(!json) return alert("No hay archivo guardado");
+
+const file=new File([json],"ticket.json",{type:"application/json"});
+
+if(navigator.canShare && navigator.canShare({files:[file]})){
+await navigator.share({
+title:"Ticket",
+files:[file]
+});
+}else{
+alert("El dispositivo no permite compartir archivos");
+}
+}
+
+/* render */
+function render(){
+let total=0;
+const table=document.getElementById("table");
+table.innerHTML="";
+
+data.forEach((r,i)=>{
+total+=r.qty*r.price;
+
+table.innerHTML+=`
+<div class="row">
+<input class="qty" value="${r.qty}" 
+oninput="data[${i}].qty=parseFloat(this.value)||1;render()">
+
+<input value="${r.name}" 
+oninput="data[${i}].name=this.value">
+
+<input class="price" value="${r.price}" 
+oninput="data[${i}].price=parseFloat(this.value)||0;render()">
+</div>`;
+});
+
+document.getElementById("total").innerText=total.toFixed(2);
+}
+
+/* OCR */
+function preprocess(f){
+return new Promise(r=>{
+let img=new Image();
+img.onload=()=>{
+let c=document.createElement("canvas");
+let ctx=c.getContext("2d");
+c.width=img.width;
+c.height=img.height;
+ctx.filter="grayscale(100%) contrast(160%)";
+ctx.drawImage(img,0,0);
+r(c);
+};
+img.src=URL.createObjectURL(f);
+});
+}
+
+async function scanTicket(e){
+const canvas=await preprocess(e.target.files[0]);
+const result=await Tesseract.recognize(canvas,"spa");
+parse(result.data.text);
+}
+
+/* parser */
+function parse(text){
+text.split("\n").forEach(line=>{
+let p=line.match(/(-?\d+[.,]\d{2})\s*$/);
+if(!p) return;
+
+let price=parseFloat(p[1].replace(",","."));
+let left=line.replace(p[0],"").trim();
+
+let qty=1;
+let m=left.match(/^(\d+)\s+/);
+if(m){
+qty=parseInt(m[1]);
+left=left.replace(m[0],"");
+}
+
+if(left.length>1){
+data.push({qty,name:left,price});
+}
+});
+render();
+}
+</script>
+</body>
+</html>
